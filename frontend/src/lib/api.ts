@@ -63,6 +63,21 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  register: (payload: {
+    name: string;
+    email: string;
+    password: string;
+    role: 'farmer' | 'buyer';
+    state: 'Punjab' | 'Haryana' | 'Uttar Pradesh' | 'Karnataka';
+    district: string;
+    phone: string;
+    organization?: string;
+  }) =>
+    request<{ token: string; user: User }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   me: () => request<{ user: User }>('/api/auth/me'),
 
   getListings: (params?: Record<string, string>) => {
@@ -138,6 +153,46 @@ export const api = {
     const qs = state && state !== 'All' ? `?state=${encodeURIComponent(state)}` : '';
     return request<FireHotspotsResponse>(`/api/fire-hotspots${qs}`);
   },
+
+  uploadListingPhoto: async (file: File) => {
+    const token = getStoredToken();
+    const formData = new FormData();
+    formData.append('photo', file);
+    const res = await fetch(`${API_URL}/api/listings/upload-photo`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error((data as { error?: string }).error || `Upload failed (${res.status})`);
+    }
+    return data as { photo_url: string };
+  },
+
+  createPaymentOrder: (transaction_id: number) =>
+    request<{
+      mode: 'razorpay_test' | 'razorpay_test_simulated';
+      keyId: string | null;
+      orderId: string;
+      amount: number;
+      currency: string;
+      transactionId: number;
+    }>('/api/payments/create-order', {
+      method: 'POST',
+      body: JSON.stringify({ transaction_id }),
+    }),
+
+  verifyPayment: (payload: {
+    transaction_id: number;
+    razorpay_order_id: string;
+    razorpay_payment_id: string;
+    razorpay_signature?: string;
+  }) =>
+    request<{ ok: boolean; transaction: Transaction; provider: string }>('/api/payments/verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   resetDemoData: () =>
     request<{ ok: boolean; message: string }>('/api/reset-demo-data', {

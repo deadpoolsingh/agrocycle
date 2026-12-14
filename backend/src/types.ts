@@ -16,7 +16,9 @@ export type CropType =
   | 'Wheat Straw (Bhusa)'
   | 'Sugarcane Trash'
   | 'Mustard Stalks'
-  | 'Cotton Stalks';
+  | 'Cotton Stalks'
+  | 'Maize Stover'
+  | 'Ragi / Millet Straw';
 
 export type ResidueForm = 'Baled' | 'Loose' | 'Chopped' | 'Pellets';
 
@@ -33,7 +35,7 @@ export interface Listing {
   total_quantity_tonnes: number;
   available_quantity_tonnes: number;
   price_per_tonne: number;
-  state: 'Punjab' | 'Haryana' | 'Uttar Pradesh';
+  state: 'Punjab' | 'Haryana' | 'Uttar Pradesh' | 'Karnataka';
   district: string;
   village: string;
   latitude: number;
@@ -42,6 +44,11 @@ export interface Listing {
   harvest_date: string;
   description: string;
   status: ListingStatus;
+  nearby_fire_count: number;
+  photo_url?: string | null;
+  distance_km?: number;
+  transport_cost_per_tonne?: number;
+  match_score?: number;
   created_at: string;
 }
 
@@ -62,6 +69,8 @@ export interface Bid {
   total_amount: number;
   message: string;
   status: BidStatus;
+  distance_km?: number | null;
+  estimated_transport_cost?: number | null;
   created_at: string;
 }
 
@@ -94,20 +103,20 @@ export interface Transaction {
   stage: TransactionStage;
   pickup_date: string | null;
   vehicle_number: string | null;
+  payment_id?: string | null;
+  payment_provider?: string | null;
   updated_at: string;
   created_at: string;
 }
 
-export interface FireHotspot {
-  id: string;
-  state: 'Punjab' | 'Haryana' | 'Uttar Pradesh';
-  district: string;
+export interface FireEvent {
+  id: number;
   latitude: number;
   longitude: number;
-  intensity_frp_mw: number;
-  confidence: 'High' | 'Medium' | 'Low';
-  detected_at: string;
-  estimated_acres_affected: number;
-  nearby_listing_id: number | null;
-  simulated: true;
+  date: string;
+  time: string;
+  confidence: string;
+  frp: number;
+  source: string;
+  state: 'Punjab' | 'Haryana' | 'Uttar Pradesh' | 'Karnataka' | 'Other';
 }

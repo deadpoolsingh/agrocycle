@@ -13,10 +13,11 @@ import {
   type Transaction,
 } from '../types';
 
-const STATE_COORDS: Record<'Punjab' | 'Haryana' | 'Uttar Pradesh', { lat: number; lng: number }> = {
+const STATE_COORDS: Record<'Punjab' | 'Haryana' | 'Uttar Pradesh' | 'Karnataka', { lat: number; lng: number }> = {
   Punjab: { lat: 30.7333, lng: 75.8573 },
   Haryana: { lat: 29.6857, lng: 76.9905 },
   'Uttar Pradesh': { lat: 29.1014, lng: 77.9182 },
+  Karnataka: { lat: 12.5218, lng: 76.8951 },
 };
 
 export function FarmerDashboardPage() {
@@ -34,11 +35,13 @@ export function FarmerDashboardPage() {
   const [residueForm, setResidueForm] = useState<ResidueForm>('Baled');
   const [totalQty, setTotalQty] = useState('50');
   const [pricePerTonne, setPricePerTonne] = useState('1800');
-  const [state, setState] = useState<'Punjab' | 'Haryana' | 'Uttar Pradesh'>('Punjab');
+  const [state, setState] = useState<'Punjab' | 'Haryana' | 'Uttar Pradesh' | 'Karnataka'>('Punjab');
   const [district, setDistrict] = useState('Ludhiana');
   const [village, setVillage] = useState('');
   const [moisture, setMoisture] = useState('13');
   const [description, setDescription] = useState('');
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   // Stage update metadata
   const [pickupDate, setPickupDate] = useState('2026-12-20');
@@ -115,11 +118,13 @@ export function FarmerDashboardPage() {
         longitude: coords.lng,
         moisture_percent: Number(moisture),
         description,
+        photo_url: photoUrl,
       });
       setShowCreate(false);
       setTitle('');
       setVillage('');
       setDescription('');
+      setPhotoUrl(null);
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create listing');
@@ -231,6 +236,8 @@ export function FarmerDashboardPage() {
               <option>Sugarcane Trash</option>
               <option>Mustard Stalks</option>
               <option>Cotton Stalks</option>
+              <option>Maize Stover</option>
+              <option>Ragi / Millet Straw</option>
             </select>
           </div>
 
@@ -274,12 +281,13 @@ export function FarmerDashboardPage() {
             <label className="block text-xs font-semibold text-slate-700">State</label>
             <select
               value={state}
-              onChange={(e) => setState(e.target.value as 'Punjab' | 'Haryana' | 'Uttar Pradesh')}
+              onChange={(e) => setState(e.target.value as 'Punjab' | 'Haryana' | 'Uttar Pradesh' | 'Karnataka')}
               className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             >
               <option>Punjab</option>
               <option>Haryana</option>
               <option>Uttar Pradesh</option>
+              <option>Karnataka</option>
             </select>
           </div>
           <div>
@@ -320,6 +328,33 @@ export function FarmerDashboardPage() {
               onChange={(e) => setDescription(e.target.value)}
               className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
+          </div>
+
+          <div className="md:col-span-3">
+            <label className="block text-xs font-semibold text-slate-700">Listing Photo (optional, JPG/PNG/WebP)</label>
+            <div className="mt-1 flex flex-wrap items-center gap-3">
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  setUploadingPhoto(true);
+                  setError('');
+                  try {
+                    const res = await api.uploadListingPhoto(file);
+                    setPhotoUrl(res.photo_url);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Photo upload failed');
+                  } finally {
+                    setUploadingPhoto(false);
+                  }
+                }}
+                className="text-xs text-slate-600"
+              />
+              {uploadingPhoto && <span className="text-xs text-slate-500">Uploading...</span>}
+              {photoUrl && <span className="text-xs font-semibold text-[#166534]">Photo uploaded</span>}
+            </div>
           </div>
 
           <div className="md:col-span-3">
@@ -365,6 +400,11 @@ export function FarmerDashboardPage() {
                         Requested <strong>{b.quantity_tonnes} T</strong> @ {formatInr(b.offer_price_per_tonne)}/T ={' '}
                         <strong className="text-[#166534]">{formatInr(b.total_amount)}</strong>
                       </p>
+                      {b.estimated_transport_cost != null && (
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          Est. Transport ({b.distance_km ?? '?'} km): {formatInr(b.estimated_transport_cost)}
+                        </p>
+                      )}
                       {b.message && <p className="mt-1.5 text-xs text-slate-500">“{b.message}”</p>}
                     </div>
 

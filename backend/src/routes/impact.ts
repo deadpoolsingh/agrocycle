@@ -1,12 +1,12 @@
 import { Router } from 'express';
+import { IMPACT_FACTORS } from '../config/impactFactors';
 import { db } from '../db';
 
 const router = Router();
 
-// Emission factors: ~1.46 tonnes CO2e & ~8.5 kg PM2.5 prevented per tonne of crop residue diverted from open burning
-const CO2E_PER_TONNE = 1.46;
-const PM25_KG_PER_TONNE = 8.5;
-const TONNES_PER_ACRE = 2.2;
+const CO2E_PER_TONNE = IMPACT_FACTORS.co2ePerTonne.value;
+const PM25_KG_PER_TONNE = IMPACT_FACTORS.pm25KgPerTonne.value;
+const TONNES_PER_ACRE = IMPACT_FACTORS.tonnesPerAcre.value;
 
 router.get('/', (_req, res) => {
   // Strictly count ONLY 'Transaction Completed' transactions
@@ -76,7 +76,7 @@ router.get('/', (_req, res) => {
   const pm25AvoidedKg = Number((totalTonnes * PM25_KG_PER_TONNE).toFixed(1));
   const acresSaved = Number((totalTonnes / TONNES_PER_ACRE).toFixed(1));
 
-  const byState = ['Punjab', 'Haryana', 'Uttar Pradesh'].map((stateName) => {
+  const byState = ['Punjab', 'Haryana', 'Uttar Pradesh', 'Karnataka'].map((stateName) => {
     const match = byStateRows.find((r) => r.state === stateName);
     const tonnes = match ? Number(match.tonnes_diverted.toFixed(2)) : 0;
     return {
@@ -97,12 +97,14 @@ router.get('/', (_req, res) => {
 
   res.json({
     scope: 'completed_transactions_only',
+    isEstimate: true,
     completedTransactionsCount: totals.completed_count,
     totalTonnesDiverted: totalTonnes,
     co2ePreventedTonnes,
     pm25AvoidedKg,
     acresSavedFromBurning: acresSaved,
     farmerEarningsInr: Math.round(totals.total_earnings_inr),
+    factors: IMPACT_FACTORS,
     byState,
     byCropType,
   });

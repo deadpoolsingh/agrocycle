@@ -12,10 +12,12 @@ import {
   Sprout,
   Truck,
 } from 'lucide-react';
+import { useLanguage } from '../context/LanguageContext';
 import { api, formatInr } from '../lib/api';
 import type { ImpactStats, Listing } from '../types';
 
 export function HomePage() {
+  const { t } = useLanguage();
   const [impact, setImpact] = useState<ImpactStats | null>(null);
   const [featuredListings, setFeaturedListings] = useState<Listing[]>([]);
 
@@ -35,36 +37,35 @@ export function HomePage() {
           <div className="lg:col-span-7">
             <span className="inline-flex items-center gap-2 rounded-full bg-[#DCFCE7]/15 px-3.5 py-1 text-xs font-semibold uppercase tracking-wider text-[#DCFCE7] ring-1 ring-[#DCFCE7]/30">
               <Sprout className="h-3.5 w-3.5 text-[#EAB308]" />
-              Punjab • Haryana • Uttar Pradesh
+              {t('home.statesPill')}
             </span>
             <h1 className="mt-5 text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-6xl">
-              Turning Crop Waste into{' '}
-              <span className="text-[#EAB308]">Wealth</span>
+              {t('home.heroTitle1')}{' '}
+              <span className="text-[#EAB308]">{t('home.heroTitle2')}</span>
             </h1>
             <p className="mt-5 max-w-2xl text-base leading-relaxed text-emerald-100 sm:text-lg">
-              AgroCycle connects Indian farmers directly with biomass power plants, compressed biogas (CBG)
-              digesters, and eco-packaging mills — replacing stubble burning with verified rural income in ₹.
+              {t('home.heroDesc')}
             </p>
             <div className="mt-8 flex flex-wrap gap-3.5">
               <Link
                 to="/marketplace"
                 className="inline-flex items-center gap-2 rounded-xl bg-[#EAB308] px-6 py-3.5 text-sm font-bold text-slate-950 shadow-lg transition hover:bg-yellow-400"
               >
-                Explore Marketplace
+                {t('home.ctaMarket')}
                 <ArrowRight className="h-4 w-4" />
               </Link>
               <Link
                 to="/login"
                 className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-6 py-3.5 text-sm font-semibold text-white ring-1 ring-white/25 transition hover:bg-white/20"
               >
-                Demo Farmer / Buyer Login
+                {t('home.ctaLogin')}
               </Link>
               <Link
                 to="/fire-hotspots"
                 className="inline-flex items-center gap-2 rounded-xl border border-amber-300/40 bg-amber-500/10 px-5 py-3.5 text-sm font-semibold text-amber-200 transition hover:bg-amber-500/20"
               >
                 <Flame className="h-4 w-4 text-[#EAB308]" />
-                Fire Hotspots Map
+                {t('home.ctaHotspots')}
               </Link>
             </div>
           </div>
@@ -74,34 +75,34 @@ export function HomePage() {
               <div className="flex items-center justify-between border-b border-white/15 pb-4">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wider text-emerald-200">
-                    Verified Completed Impact
+                    {t('home.impactTitle')}
                   </p>
-                  <p className="text-sm text-emerald-100/80">Counted from completed transactions only</p>
+                  <p className="text-sm text-emerald-100/80">{t('home.impactSub')}</p>
                 </div>
                 <BarChart3 className="h-6 w-6 text-[#EAB308]" />
               </div>
 
               <div className="mt-5 grid grid-cols-2 gap-4">
                 <div className="rounded-xl bg-white/10 p-4">
-                  <p className="text-xs text-emerald-200">Residue Diverted</p>
+                  <p className="text-xs text-emerald-200">{t('home.residueDiverted')}</p>
                   <p className="mt-1 text-2xl font-bold text-white">
                     {impact ? `${impact.totalTonnesDiverted} T` : '—'}
                   </p>
                 </div>
                 <div className="rounded-xl bg-white/10 p-4">
-                  <p className="text-xs text-emerald-200">CO₂e Prevented</p>
+                  <p className="text-xs text-emerald-200">{t('home.co2Prevented')}</p>
                   <p className="mt-1 text-2xl font-bold text-[#DCFCE7]">
                     {impact ? `${impact.co2ePreventedTonnes} T` : '—'}
                   </p>
                 </div>
                 <div className="rounded-xl bg-white/10 p-4">
-                  <p className="text-xs text-emerald-200">Farmer Earnings</p>
+                  <p className="text-xs text-emerald-200">{t('home.farmerEarnings')}</p>
                   <p className="mt-1 text-2xl font-bold text-[#EAB308]">
                     {impact ? formatInr(impact.farmerEarningsInr) : '—'}
                   </p>
                 </div>
                 <div className="rounded-xl bg-white/10 p-4">
-                  <p className="text-xs text-emerald-200">Completed Deals</p>
+                  <p className="text-xs text-emerald-200">{t('home.completedDeals')}</p>
                   <p className="mt-1 text-2xl font-bold text-white">
                     {impact ? impact.completedTransactionsCount : '—'}
                   </p>
@@ -112,7 +113,7 @@ export function HomePage() {
                 to="/impact"
                 className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#DCFCE7] px-4 py-2.5 text-sm font-semibold text-[#166534] hover:bg-white"
               >
-                View Full Impact Dashboard
+                {t('home.viewImpact')}
                 <ArrowRight className="h-4 w-4" />
               </Link>
             </div>

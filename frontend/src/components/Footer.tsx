@@ -1,7 +1,10 @@
 import { Link } from 'react-router-dom';
 import { Sprout } from 'lucide-react';
+import { useLanguage } from '../context/LanguageContext';
 
 export function Footer() {
+  const { t } = useLanguage();
+
   return (
     <footer className="mt-16 border-t border-emerald-900/10 bg-[#166534] text-emerald-50">
       <div className="mx-auto grid max-w-7xl gap-8 px-4 py-12 sm:px-6 md:grid-cols-4 lg:px-8">
@@ -11,8 +14,7 @@ export function Footer() {
             <span className="text-lg font-bold text-white">AgroCycle</span>
           </div>
           <p className="mt-3 max-w-md text-sm leading-relaxed text-emerald-100/85">
-            Turning Crop Waste into Wealth. Connecting farmers in Punjab, Haryana, and Uttar Pradesh with
-            biomass power plants, CBG digesters, paper mills, and pellet manufacturers to eliminate stubble burning.
+            {t('footer.desc')}
           </p>
         </div>
 
@@ -37,7 +39,7 @@ export function Footer() {
         </div>
       </div>
       <div className="border-t border-emerald-800/70 py-4 text-center text-xs text-emerald-200/80">
-        AgroCycle India — Local SQLite Demo • Prices in ₹ (INR) • Clean Air for North India
+        AgroCycle India — Real data: NASA FIRMS (VIIRS) fire detections &amp; sourced emission-factor estimates • Synthetic demo data: users, listings, bids &amp; transactions
       </div>
     </footer>
   );

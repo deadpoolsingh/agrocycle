@@ -6,4 +6,6 @@ dist/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
-backend/data/
+backend/data/*
+!backend/data/firms_fires_backup.csv
+backend/uploads/

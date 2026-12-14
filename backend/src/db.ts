@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import bcrypt from 'bcryptjs';
 
 const dbPath = process.env.DB_PATH || path.resolve(process.cwd(), 'data', 'agrocycle.sqlite');
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -34,7 +35,7 @@ export function initSchema(): void {
       total_quantity_tonnes REAL NOT NULL CHECK (total_quantity_tonnes > 0),
       available_quantity_tonnes REAL NOT NULL CHECK (available_quantity_tonnes >= 0),
       price_per_tonne REAL NOT NULL CHECK (price_per_tonne > 0),
-      state TEXT NOT NULL CHECK (state IN ('Punjab', 'Haryana', 'Uttar Pradesh')),
+      state TEXT NOT NULL CHECK (state IN ('Punjab', 'Haryana', 'Uttar Pradesh', 'Karnataka')),
       district TEXT NOT NULL,
       village TEXT NOT NULL,
       latitude REAL NOT NULL,
@@ -43,6 +44,8 @@ export function initSchema(): void {
       harvest_date TEXT NOT NULL,
       description TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Sold Out', 'Paused')),
+      nearby_fire_count INTEGER NOT NULL DEFAULT 0,
+      photo_url TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -55,6 +58,8 @@ export function initSchema(): void {
       total_amount REAL NOT NULL CHECK (total_amount > 0),
       message TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending', 'Accepted', 'Rejected')),
+      distance_km REAL,
+      estimated_transport_cost REAL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -76,20 +81,292 @@ export function initSchema(): void {
       )),
       pickup_date TEXT,
       vehicle_number TEXT,
+      payment_id TEXT,
+      payment_provider TEXT,
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS fire_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      latitude REAL NOT NULL,
+      longitude REAL NOT NULL,
+      date TEXT NOT NULL,
+      time TEXT NOT NULL,
+      confidence TEXT NOT NULL,
+      frp REAL NOT NULL,
+      source TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'Other',
+      UNIQUE(latitude, longitude, date, time, source)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_fire_events_date ON fire_events(date);
+    CREATE INDEX IF NOT EXISTS idx_fire_events_state ON fire_events(state);
   `);
+
+  // Backward-compatible migrations for older SQLite DB files
+  const listingCols = db.prepare('PRAGMA table_info(listings)').all() as Array<{ name: string }>;
+  if (!listingCols.some((c) => c.name === 'nearby_fire_count')) {
+    db.exec('ALTER TABLE listings ADD COLUMN nearby_fire_count INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!listingCols.some((c) => c.name === 'photo_url')) {
+    db.exec('ALTER TABLE listings ADD COLUMN photo_url TEXT;');
+  }
+
+  const bidCols = db.prepare('PRAGMA table_info(bids)').all() as Array<{ name: string }>;
+  if (!bidCols.some((c) => c.name === 'distance_km')) {
+    db.exec('ALTER TABLE bids ADD COLUMN distance_km REAL;');
+  }
+  if (!bidCols.some((c) => c.name === 'estimated_transport_cost')) {
+    db.exec('ALTER TABLE bids ADD COLUMN estimated_transport_cost REAL;');
+  }
+
+  const txCols = db.prepare('PRAGMA table_info(transactions)').all() as Array<{ name: string }>;
+  if (!txCols.some((c) => c.name === 'payment_id')) {
+    db.exec('ALTER TABLE transactions ADD COLUMN payment_id TEXT;');
+  }
+  if (!txCols.some((c) => c.name === 'payment_provider')) {
+    db.exec('ALTER TABLE transactions ADD COLUMN payment_provider TEXT;');
+  }
+
+  // Migrate listings table CHECK constraint if an older DB lacks 'Karnataka'
+  const listingSchema = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'listings'")
+    .get() as { sql?: string } | undefined;
+  if (listingSchema?.sql && !listingSchema.sql.includes("'Karnataka'")) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      db.exec(`
+        CREATE TABLE listings_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          farmer_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          crop_type TEXT NOT NULL,
+          residue_form TEXT NOT NULL,
+          total_quantity_tonnes REAL NOT NULL CHECK (total_quantity_tonnes > 0),
+          available_quantity_tonnes REAL NOT NULL CHECK (available_quantity_tonnes >= 0),
+          price_per_tonne REAL NOT NULL CHECK (price_per_tonne > 0),
+          state TEXT NOT NULL CHECK (state IN ('Punjab', 'Haryana', 'Uttar Pradesh', 'Karnataka')),
+          district TEXT NOT NULL,
+          village TEXT NOT NULL,
+          latitude REAL NOT NULL,
+          longitude REAL NOT NULL,
+          moisture_percent REAL NOT NULL,
+          harvest_date TEXT NOT NULL,
+          description TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Sold Out', 'Paused')),
+          nearby_fire_count INTEGER NOT NULL DEFAULT 0,
+          photo_url TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        INSERT INTO listings_new (
+          id, farmer_id, title, crop_type, residue_form, total_quantity_tonnes,
+          available_quantity_tonnes, price_per_tonne, state, district, village,
+          latitude, longitude, moisture_percent, harvest_date, description, status,
+          nearby_fire_count, photo_url, created_at
+        )
+        SELECT
+          id, farmer_id, title, crop_type, residue_form, total_quantity_tonnes,
+          available_quantity_tonnes, price_per_tonne, state, district, village,
+          latitude, longitude, moisture_percent, harvest_date, description, status,
+          COALESCE(nearby_fire_count, 0), photo_url, created_at
+        FROM listings;
+        DROP TABLE listings;
+        ALTER TABLE listings_new RENAME TO listings;
+      `);
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+}
+
+const DISTRICT_COORDS: Record<string, [number, number]> = {
+  Ludhiana: [30.901, 75.8573],
+  Patiala: [30.3398, 76.3869],
+  Sangrur: [30.2458, 75.8421],
+  Bathinda: [30.211, 74.9455],
+  Moga: [30.8165, 75.1717],
+  Karnal: [29.6857, 76.9905],
+  Kurukshetra: [29.9695, 76.8783],
+  Hisar: [29.1492, 75.7217],
+  Sirsa: [29.5349, 75.0289],
+  Panipat: [29.3909, 76.9635],
+  Meerut: [28.9845, 77.7064],
+  Muzaffarnagar: [29.4727, 77.7085],
+  Saharanpur: [29.964, 77.546],
+  Bareilly: [28.367, 79.4304],
+  Mandya: [12.5218, 76.8951],
+  Mysuru: [12.2958, 76.6394],
+  Belagavi: [15.8497, 74.4977],
+  Raichur: [16.212, 77.3439],
+  Kalaburagi: [17.3297, 76.8343],
+  Bengaluru: [12.9716, 77.5946],
+  Dharwad: [15.4589, 75.0078],
+};
+
+const STATE_COORDS: Record<string, [number, number]> = {
+  Punjab: [30.7333, 75.75],
+  Haryana: [29.3909, 76.9635],
+  'Uttar Pradesh': [29.2, 77.7],
+  Karnataka: [14.5204, 75.7224],
+};
+
+export function getDistrictCoords(district?: string | null, state?: string | null): [number, number] {
+  if (district && DISTRICT_COORDS[district]) return DISTRICT_COORDS[district];
+  if (state && STATE_COORDS[state]) return STATE_COORDS[state];
+  return [29.75, 76.6];
+}
+
+export function estimateTransportCostPerTonne(distanceKm: number): number {
+  // Base loading/unloading ₹150/T + ₹6/km/tonne haulage estimate
+  return Math.round(150 + Math.max(0, distanceKm) * 6);
+}
+
+export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+export function inferStateFromCoords(
+  lat: number,
+  lon: number
+): 'Punjab' | 'Haryana' | 'Uttar Pradesh' | 'Karnataka' | 'Other' {
+  if (lat >= 29.5 && lat <= 32.6 && lon >= 73.8 && lon <= 76.95) return 'Punjab';
+  if (lat >= 27.6 && lat < 30.9 && lon >= 74.4 && lon <= 77.6) return 'Haryana';
+  if (lat >= 23.8 && lat <= 30.5 && lon > 77.0 && lon <= 84.7) return 'Uttar Pradesh';
+  if (lat >= 11.5 && lat <= 18.6 && lon >= 74.0 && lon <= 78.6) return 'Karnataka';
+  return 'Other';
+}
+
+export function countNearbyFiresKm(lat: number, lon: number, radiusKm = 10): number {
+  const latDelta = radiusKm / 111;
+  const lonDelta = radiusKm / (111 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
+  const candidates = db
+    .prepare(
+      `SELECT latitude, longitude FROM fire_events
+       WHERE latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ?`
+    )
+    .all(lat - latDelta, lat + latDelta, lon - lonDelta, lon + lonDelta) as Array<{
+    latitude: number;
+    longitude: number;
+  }>;
+
+  let count = 0;
+  for (const f of candidates) {
+    if (haversineKm(lat, lon, f.latitude, f.longitude) <= radiusKm) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function recomputeNearbyFireCounts(radiusKm = 10): void {
+  const listings = db.prepare('SELECT id, latitude, longitude FROM listings').all() as Array<{
+    id: number;
+    latitude: number;
+    longitude: number;
+  }>;
+  const updateStmt = db.prepare('UPDATE listings SET nearby_fire_count = ? WHERE id = ?');
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    for (const l of listings) {
+      const count = countNearbyFiresKm(l.latitude, l.longitude, radiusKm);
+      updateStmt.run(count, l.id);
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+}
+
+export function loadFireEventsFromBackupCsv(csvPath?: string): number {
+  const targetPath = csvPath || path.resolve(process.cwd(), 'data', 'firms_fires_backup.csv');
+  if (!fs.existsSync(targetPath)) return 0;
+
+  const raw = fs.readFileSync(targetPath, 'utf8');
+  const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length <= 1) return 0;
+
+  const headers = lines[0].split(',').map((h) => h.trim().toLowerCase());
+  const idxLat = headers.indexOf('latitude');
+  const idxLon = headers.indexOf('longitude');
+  const idxDate = headers.indexOf('date') >= 0 ? headers.indexOf('date') : headers.indexOf('acq_date');
+  const idxTime = headers.indexOf('time') >= 0 ? headers.indexOf('time') : headers.indexOf('acq_time');
+  const idxConf = headers.indexOf('confidence');
+  const idxFrp = headers.indexOf('frp');
+  const idxSource = headers.indexOf('source');
+
+  if (idxLat < 0 || idxLon < 0 || idxDate < 0 || idxFrp < 0) return 0;
+
+  const insertFire = db.prepare(`
+    INSERT OR IGNORE INTO fire_events (latitude, longitude, date, time, confidence, frp, source, state)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  let inserted = 0;
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    for (let i = 1; i < lines.length; i++) {
+      const cols = lines[i].split(',').map((c) => c.trim());
+      const lat = Number(cols[idxLat]);
+      const lon = Number(cols[idxLon]);
+      const date = cols[idxDate];
+      const time = idxTime >= 0 ? cols[idxTime] || '0000' : '0000';
+      const conf = (idxConf >= 0 ? cols[idxConf] : 'n').toLowerCase();
+      const frp = Number(cols[idxFrp]);
+      const source = idxSource >= 0 && cols[idxSource] ? cols[idxSource] : 'VIIRS_SNPP_NRT';
+
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || !date || !Number.isFinite(frp)) continue;
+      if (conf === 'l' || conf === 'low') continue;
+
+      const state = inferStateFromCoords(lat, lon);
+      const res = insertFire.run(lat, lon, date, time, conf, frp, source, state);
+      if (res.changes > 0) inserted += 1;
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+
+  return inserted;
 }
 
 export function seedIfEmpty(): void {
+  const fireRow = db.prepare('SELECT COUNT(*) AS count FROM fire_events').get() as { count: number };
+  if (fireRow.count === 0) {
+    loadFireEventsFromBackupCsv();
+  }
+
   const row = db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number };
   if (row.count === 0) {
     resetDemoData();
+  } else {
+    recomputeNearbyFireCounts();
   }
 }
 
 export function resetDemoData(): void {
+  const demoPasswordHash = bcrypt.hashSync('demo123', 10);
+
+  const fireRow = db.prepare('SELECT COUNT(*) AS count FROM fire_events').get() as { count: number };
+  if (fireRow.count === 0) {
+    loadFireEventsFromBackupCsv();
+  }
+
   db.exec('BEGIN IMMEDIATE;');
   try {
     db.exec(`
@@ -109,7 +386,7 @@ export function resetDemoData(): void {
     insertUser.run(
       'Gurpreet Singh Gill',
       'farmer@agrocycle.in',
-      'demo123',
+      demoPasswordHash,
       'farmer',
       'Punjab',
       'Ludhiana',
@@ -120,7 +397,7 @@ export function resetDemoData(): void {
     insertUser.run(
       'Rajeshwar Chaudhary',
       'rajeshwar@agrocycle.in',
-      'demo123',
+      demoPasswordHash,
       'farmer',
       'Haryana',
       'Karnal',
@@ -131,7 +408,7 @@ export function resetDemoData(): void {
     insertUser.run(
       'Mahendra Pratap Verma',
       'mahendra@agrocycle.in',
-      'demo123',
+      demoPasswordHash,
       'farmer',
       'Uttar Pradesh',
       'Meerut',
@@ -142,7 +419,7 @@ export function resetDemoData(): void {
     insertUser.run(
       'Ananya Sharma',
       'buyer@agrocycle.in',
-      'demo123',
+      demoPasswordHash,
       'buyer',
       'Punjab',
       'Patiala',
@@ -153,12 +430,23 @@ export function resetDemoData(): void {
     insertUser.run(
       'Vikramaditya Mehta',
       'vikram@agrocycle.in',
-      'demo123',
+      demoPasswordHash,
       'buyer',
       'Haryana',
       'Panipat',
       '+91 99102 77341',
       'Yamuna Eco-Paper & Packaging'
+    );
+    // Demo Farmer 4 (id = 6, Karnataka)
+    insertUser.run(
+      'Basavaraj Patil',
+      'basavaraj@agrocycle.in',
+      demoPasswordHash,
+      'farmer',
+      'Karnataka',
+      'Mandya',
+      '+91 98450 61290',
+      'Kaveri Krishi Biomass FPO'
     );
 
     const insertListing = db.prepare(`
@@ -393,6 +681,61 @@ export function resetDemoData(): void {
         'Compact 30 kg wheat straw bales, moisture under 11%, ready for immediate dispatch.',
         'Active',
       ],
+      // Karnataka (3)
+      [
+        6,
+        'Sugarcane Trash Bales — Maddur Cane Belt',
+        'Sugarcane Trash',
+        'Baled',
+        110,
+        110,
+        1680,
+        'Karnataka',
+        'Mandya',
+        'Maddur',
+        12.5847,
+        77.0439,
+        14.2,
+        '2026-11-15',
+        'Baled sugarcane leaf trash collected post-harvest; suited for sugar-mill cogeneration boilers.',
+        'Active',
+      ],
+      [
+        6,
+        'Ragi & Millet Straw Bales — Hunsur FPO',
+        'Ragi / Millet Straw',
+        'Baled',
+        65,
+        65,
+        2100,
+        'Karnataka',
+        'Mysuru',
+        'Hunsur',
+        12.3077,
+        76.2869,
+        11.5,
+        '2026-11-10',
+        'Dry finger-millet (ragi) straw bales stored in covered shed; low silica and clean ash profile.',
+        'Active',
+      ],
+      [
+        6,
+        'Chopped Maize Stover — Gokak Agro Hub',
+        'Maize Stover',
+        'Chopped',
+        85,
+        85,
+        1950,
+        'Karnataka',
+        'Belagavi',
+        'Gokak',
+        16.1691,
+        74.8235,
+        12.8,
+        '2026-10-30',
+        'Shredded maize stalks & cobs ready for briquetting, CBG digesters, or biomass pellets.',
+        'Active',
+      ],
     ];
 
     for (const l of listings) {
@@ -479,6 +822,7 @@ export function resetDemoData(): void {
     );
 
     db.exec('COMMIT;');
+    recomputeNearbyFireCounts();
   } catch (err) {
     db.exec('ROLLBACK;');
     throw err;

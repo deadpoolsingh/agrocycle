@@ -2,19 +2,21 @@ import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { Flame, Globe, LayoutDashboard, LogIn, LogOut, Menu, RotateCcw, Sprout, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage, type LanguageCode } from '../context/LanguageContext';
 import { api } from '../lib/api';
 
 const navLinks = [
-  { to: '/', label: 'Home' },
-  { to: '/marketplace', label: 'Marketplace' },
-  { to: '/fire-hotspots', label: 'Fire Hotspots', icon: Flame },
-  { to: '/impact', label: 'Impact' },
-  { to: '/sdgs', label: 'SDGs', icon: Globe },
-  { to: '/about', label: 'About' },
+  { to: '/', label: 'Home', key: 'nav.home' },
+  { to: '/marketplace', label: 'Marketplace', key: 'nav.marketplace' },
+  { to: '/fire-hotspots', label: 'Fire Hotspots', key: 'nav.hotspots', icon: Flame },
+  { to: '/impact', label: 'Impact', key: 'nav.impact' },
+  { to: '/sdgs', label: 'SDGs', key: 'nav.sdgs', icon: Globe },
+  { to: '/about', label: 'About', key: 'nav.about' },
 ];
 
 export function Navbar() {
   const { user, logout } = useAuth();
+  const { lang, setLang, t } = useLanguage();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -48,7 +50,7 @@ export function Navbar() {
               AgroCycle
             </span>
             <span className="block text-[11px] font-medium text-slate-600">
-              Turning Crop Waste into Wealth
+              {t('nav.tagline')}
             </span>
           </div>
         </Link>
@@ -67,12 +69,35 @@ export function Navbar() {
               }
             >
               {item.icon && <item.icon className="h-4 w-4" />}
-              {item.label}
+              {item.key ? t(item.key) : item.label}
             </NavLink>
           ))}
         </nav>
 
         <div className="hidden items-center gap-2.5 md:flex">
+          {/* Language Toggle: EN / HI / PA */}
+          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-bold">
+            {(
+              [
+                { code: 'en', label: 'EN' },
+                { code: 'hi', label: 'हिं' },
+                { code: 'pa', label: 'ਪੰ' },
+                { code: 'kn', label: 'ಕ' },
+              ] as Array<{ code: LanguageCode; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.code}
+                type="button"
+                onClick={() => setLang(opt.code)}
+                className={`rounded-md px-2 py-1 transition ${
+                  lang === opt.code ? 'bg-[#166534] text-white' : 'text-slate-600 hover:bg-emerald-50'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           <button
             type="button"
             onClick={handleReset}
@@ -81,7 +106,7 @@ export function Navbar() {
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:border-[#166534]/40 hover:text-[#166534] disabled:opacity-50"
           >
             <RotateCcw className={`h-3.5 w-3.5 ${resetting ? 'animate-spin' : ''}`} />
-            Reset Demo
+            {t('nav.resetDemo')}
           </button>
 
           {user ? (
@@ -91,7 +116,7 @@ export function Navbar() {
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#DCFCE7] px-3 py-2 text-sm font-semibold text-[#166534] hover:bg-emerald-200/70"
               >
                 <LayoutDashboard className="h-4 w-4" />
-                {user.role === 'farmer' ? 'Farmer Hub' : 'Buyer Hub'}
+                {user.role === 'farmer' ? t('nav.farmerHub') : t('nav.buyerHub')}
               </Link>
               <button
                 type="button"
@@ -102,7 +127,7 @@ export function Navbar() {
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
               >
                 <LogOut className="h-4 w-4" />
-                Logout
+                {t('nav.logout')}
               </button>
             </>
           ) : (
@@ -111,7 +136,7 @@ export function Navbar() {
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#166534] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-900"
             >
               <LogIn className="h-4 w-4 text-[#EAB308]" />
-              Login
+              {t('nav.login')}
             </Link>
           )}
         </div>

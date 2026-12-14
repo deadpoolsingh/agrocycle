@@ -7,6 +7,16 @@ interface AuthContextValue {
   loading: boolean;
   loginWithCredentials: (email: string, password: string) => Promise<User>;
   loginAsDemoUser: (userId: number) => Promise<User>;
+  registerUser: (payload: {
+    name: string;
+    email: string;
+    password: string;
+    role: 'farmer' | 'buyer';
+    state: 'Punjab' | 'Haryana' | 'Uttar Pradesh' | 'Karnataka';
+    district: string;
+    phone: string;
+    organization?: string;
+  }) => Promise<User>;
   logout: () => void;
 }
 
@@ -46,13 +56,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return res.user;
   };
 
+  const registerUser = async (payload: {
+    name: string;
+    email: string;
+    password: string;
+    role: 'farmer' | 'buyer';
+    state: 'Punjab' | 'Haryana' | 'Uttar Pradesh' | 'Karnataka';
+    district: string;
+    phone: string;
+    organization?: string;
+  }) => {
+    const res = await api.register(payload);
+    setStoredToken(res.token);
+    setUser(res.user);
+    return res.user;
+  };
+
   const logout = () => {
     setStoredToken(null);
     setUser(null);
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, loginWithCredentials, loginAsDemoUser, logout }}>
+    <AuthContext.Provider value={{ user, loading, loginWithCredentials, loginAsDemoUser, registerUser, logout }}>
       {children}
     </AuthContext.Provider>
   );

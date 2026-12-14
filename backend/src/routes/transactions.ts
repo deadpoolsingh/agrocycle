@@ -1,9 +1,16 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { db } from '../db';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth';
 import { TRANSACTION_STAGES, type Transaction, type TransactionStage } from '../types';
 
 const router = Router();
+
+const updateStageSchema = z.object({
+  stage: z.enum(TRANSACTION_STAGES),
+  pickup_date: z.string().trim().max(40).optional(),
+  vehicle_number: z.string().trim().max(40).optional(),
+});
 
 const TX_SELECT = `
   SELECT
@@ -62,18 +69,15 @@ router.patch('/:id/stage', requireAuth, (req: AuthenticatedRequest, res) => {
     return;
   }
 
-  const { stage, pickup_date, vehicle_number } = req.body as {
-    stage?: TransactionStage;
-    pickup_date?: string;
-    vehicle_number?: string;
-  };
-
-  if (!stage || !TRANSACTION_STAGES.includes(stage)) {
+  const parsed = updateStageSchema.safeParse(req.body);
+  if (!parsed.success) {
     res.status(400).json({
-      error: `Invalid stage. Must be one of: ${TRANSACTION_STAGES.join(', ')}`,
+      error: parsed.error.issues[0]?.message || `Invalid stage. Must be one of: ${TRANSACTION_STAGES.join(', ')}`,
     });
     return;
   }
+
+  const { stage, pickup_date, vehicle_number } = parsed.data;
 
   const currentIdx = TRANSACTION_STAGES.indexOf(existing.stage);
   const nextIdx = TRANSACTION_STAGES.indexOf(stage);

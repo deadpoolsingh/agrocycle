@@ -1,13 +1,35 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, CreditCard } from 'lucide-react';
 import { StageStepper } from '../components/StageStepper';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { api, formatInr } from '../lib/api';
 import { TRANSACTION_STAGES, type Bid, type Transaction } from '../types';
 
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => { open: () => void };
+  }
+}
+
+function loadRazorpayScript(): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (window.Razorpay) {
+      resolve(true);
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
+
 export function BuyerDashboardPage() {
   const { user } = useAuth();
+  const { t } = useLanguage();
   const [bids, setBids] = useState<Bid[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
@@ -77,6 +99,57 @@ export function BuyerDashboardPage() {
     }
   };
 
+  const handleRazorpayPay = async (tx: Transaction) => {
+    setError('');
+    try {
+      const order = await api.createPaymentOrder(tx.id);
+      if (order.mode === 'razorpay_test' && order.keyId) {
+        const loaded = await loadRazorpayScript();
+        if (!loaded || !window.Razorpay) {
+          throw new Error('Could not load Razorpay Checkout script.');
+        }
+        const rzp = new window.Razorpay({
+          key: order.keyId,
+          amount: order.amount,
+          currency: order.currency,
+          name: 'AgroCycle India',
+          description: `${tx.listing_title || 'Crop Residue'} (${tx.quantity_tonnes} T)`,
+          order_id: order.orderId,
+          handler: async (response: {
+            razorpay_order_id: string;
+            razorpay_payment_id: string;
+            razorpay_signature: string;
+          }) => {
+            await api.verifyPayment({
+              transaction_id: tx.id,
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+            });
+            await loadData();
+          },
+          prefill: {
+            name: user.name,
+            email: user.email,
+            contact: user.phone,
+          },
+          theme: { color: '#166534' },
+        });
+        rzp.open();
+      } else {
+        // Test-mode fallback when RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are not set in backend .env
+        await api.verifyPayment({
+          transaction_id: tx.id,
+          razorpay_order_id: order.orderId,
+          razorpay_payment_id: `pay_test_${tx.id}_${Date.now()}`,
+        });
+        await loadData();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Payment failed');
+    }
+  };
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -140,19 +213,31 @@ export function BuyerDashboardPage() {
                           </p>
                         </div>
 
-                        {nextStage ? (
-                          <button
-                            type="button"
-                            onClick={() => handleAdvanceStage(tx)}
-                            className="rounded-xl bg-[#166534] px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-900"
-                          >
-                            Advance to “{nextStage}”
-                          </button>
-                        ) : (
-                          <span className="rounded-full bg-[#DCFCE7] px-3 py-1 text-xs font-bold text-[#166534]">
-                            Transaction Completed
-                          </span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {stageIdx < TRANSACTION_STAGES.indexOf('Payment Completed') && (
+                            <button
+                              type="button"
+                              onClick={() => handleRazorpayPay(tx)}
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-[#EAB308] px-3.5 py-2 text-xs font-bold text-slate-900 hover:bg-amber-400"
+                            >
+                              <CreditCard className="h-3.5 w-3.5" />
+                              {t('buyer.payRazorpay')}
+                            </button>
+                          )}
+                          {nextStage ? (
+                            <button
+                              type="button"
+                              onClick={() => handleAdvanceStage(tx)}
+                              className="rounded-xl bg-[#166534] px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-900"
+                            >
+                              Advance to “{nextStage}”
+                            </button>
+                          ) : (
+                            <span className="rounded-full bg-[#DCFCE7] px-3 py-1 text-xs font-bold text-[#166534]">
+                              Transaction Completed
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       <div className="mt-3">
@@ -203,6 +288,11 @@ export function BuyerDashboardPage() {
                       <strong>{b.quantity_tonnes} T</strong> @ {formatInr(b.offer_price_per_tonne)}/T
                     </p>
                     <p className="text-xs font-bold text-[#166534]">Total: {formatInr(b.total_amount)}</p>
+                    {b.estimated_transport_cost != null && (
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Est. Transport ({b.distance_km ?? '?'} km): {formatInr(b.estimated_transport_cost)}
+                      </p>
+                    )}
                   </div>
                 ))}
               </div>

@@ -1,9 +1,17 @@
 import { Router } from 'express';
-import { db } from '../db';
+import { z } from 'zod';
+import { db, estimateTransportCostPerTonne, getDistrictCoords, haversineKm } from '../db';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth';
 import type { Bid, Listing } from '../types';
 
 const router = Router();
+
+const createBidSchema = z.object({
+  listing_id: z.coerce.number().int().positive('Valid listing_id is required.'),
+  quantity_tonnes: z.coerce.number().positive('Bid quantity must be greater than 0 tonnes.'),
+  offer_price_per_tonne: z.coerce.number().positive('Offer price per tonne must be greater than ₹0.'),
+  message: z.string().trim().max(500).optional().default(''),
+});
 
 router.get('/', (req, res) => {
   const { listing_id, buyer_id, farmer_id, status } = req.query;
@@ -59,29 +67,13 @@ router.post('/', requireAuth, (req: AuthenticatedRequest, res) => {
     return;
   }
 
-  const { listing_id, quantity_tonnes, offer_price_per_tonne, message } = req.body as {
-    listing_id?: number;
-    quantity_tonnes?: number;
-    offer_price_per_tonne?: number;
-    message?: string;
-  };
+  const parsed = createBidSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid bid payload.' });
+    return;
+  }
 
-  const listingId = Number(listing_id);
-  const qty = Number(quantity_tonnes);
-  const price = Number(offer_price_per_tonne);
-
-  if (!Number.isInteger(listingId) || listingId <= 0) {
-    res.status(400).json({ error: 'Valid listing_id is required.' });
-    return;
-  }
-  if (!Number.isFinite(qty) || qty <= 0) {
-    res.status(400).json({ error: 'Bid quantity must be greater than 0 tonnes.' });
-    return;
-  }
-  if (!Number.isFinite(price) || price <= 0) {
-    res.status(400).json({ error: 'Offer price per tonne must be greater than ₹0.' });
-    return;
-  }
+  const { listing_id: listingId, quantity_tonnes: qty, offer_price_per_tonne: price, message } = parsed.data;
 
   const listing = db.prepare('SELECT * FROM listings WHERE id = ?').get(listingId) as Listing | undefined;
   if (!listing) {
@@ -100,14 +92,21 @@ router.post('/', requireAuth, (req: AuthenticatedRequest, res) => {
   }
 
   const totalAmount = Math.round(qty * price);
+  const [buyerLat, buyerLng] = getDistrictCoords(user.district, user.state);
+  const distanceKm = Number(haversineKm(buyerLat, buyerLng, listing.latitude, listing.longitude).toFixed(1));
+  const estimatedTransportCost = Math.round(estimateTransportCostPerTonne(distanceKm) * qty);
+
   const result = db
     .prepare(
       `
-      INSERT INTO bids (listing_id, buyer_id, quantity_tonnes, offer_price_per_tonne, total_amount, message, status)
-      VALUES (?, ?, ?, ?, ?, ?, 'Pending')
+      INSERT INTO bids (
+        listing_id, buyer_id, quantity_tonnes, offer_price_per_tonne, total_amount,
+        message, status, distance_km, estimated_transport_cost
+      )
+      VALUES (?, ?, ?, ?, ?, ?, 'Pending', ?, ?)
     `
     )
-    .run(listingId, user.id, qty, price, totalAmount, typeof message === 'string' ? message.trim() : '');
+    .run(listingId, user.id, qty, price, totalAmount, message, distanceKm, estimatedTransportCost);
 
   const created = db
     .prepare(
